@@ -7,6 +7,8 @@ from typing import Optional
 
 import requests
 
+from gh_pr_reviewer.ai_reviewer import AIReviewer
+
 
 def get_pr_diff(repo: str, pr_number: int, token: Optional[str] = None) -> str:
     """Fetch the diff for a pull request."""
@@ -20,9 +22,15 @@ def get_pr_diff(repo: str, pr_number: int, token: Optional[str] = None) -> str:
     return response.text
 
 
-def review_pr(repo: str, pr_number: int, verbose: bool = False) -> None:
-    """Review a pull request."""
+def review_pr(
+    repo: str,
+    pr_number: int,
+    verbose: bool = False,
+    model: Optional[str] = None
+) -> None:
+    """Review a pull request with AI assistance."""
     token = os.environ.get("GH_TOKEN")
+    api_key = os.environ.get("GITHUB_MODELS_API_KEY")
     
     if verbose:
         print(f"Fetching PR #{pr_number} from {repo}...")
@@ -33,17 +41,28 @@ def review_pr(repo: str, pr_number: int, verbose: bool = False) -> None:
         if verbose:
             print(f"Retrieved {len(diff)} bytes of diff content")
         
-        lines = diff.split("\n")
-        additions = sum(1 for line in lines if line.startswith("+"))
-        deletions = sum(1 for line in lines if line.startswith("-"))
-        files = len([l for l in lines if l.startswith("diff --git")])
+        ai_reviewer = AIReviewer(api_key=api_key, model=model or "gpt-4o")
+        analysis = ai_reviewer.analyze_diff(diff)
         
-        print(f"\n--- PR Review Summary ---")
-        print(f"Files changed: {files}")
-        print(f"Lines added: {additions}")
-        print(f"Lines deleted: {deletions}")
-        print(f"\nNote: AI review requires OpenAI API key configuration.")
-        print("Set GITHUB_MODELS_API_KEY env var to enable AI analysis.")
+        print(f"\n{'='*50}")
+        print("PR REVIEW SUMMARY")
+        print(f"{'='*50}")
+        print(f"Repository: {repo}")
+        print(f"Pull Request: #{pr_number}")
+        print(f"AI Configured: {'Yes' if analysis.get('configured') else 'No'}")
+        
+        if "stats" in analysis:
+            stats = analysis["stats"]
+            print(f"\n--- Diff Statistics ---")
+            print(f"Files changed: {stats.get('files', 0)}")
+            print(f"Lines added: {stats.get('additions', 0)}")
+            print(f"Lines deleted: {stats.get('deletions', 0)}")
+        
+        if "error" in analysis:
+            print(f"\n--- Note ---")
+            print(analysis["error"])
+        
+        print(f"{'='*50}\n")
         
     except requests.exceptions.HTTPError as e:
         print(f"Error fetching PR: {e}", file=sys.stderr)
@@ -76,11 +95,15 @@ def main():
         action="store_true",
         help="Enable verbose output"
     )
+    parser.add_argument(
+        "--model",
+        help="AI model to use for review"
+    )
     
     args = parser.parse_args()
     
     if args.command == "review":
-        review_pr(args.repo, args.pr, args.verbose)
+        review_pr(args.repo, args.pr, args.verbose, args.model)
 
 
 if __name__ == "__main__":
